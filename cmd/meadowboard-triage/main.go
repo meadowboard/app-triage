@@ -80,7 +80,7 @@ func run(log *slog.Logger) error {
 			Now:      time.Now,
 		}
 		q := triage.NewQueue(t, log, 256)
-		srv.Queue = q
+		srv.Queue, srv.Triager = q, t
 		go q.Run(ctx, 4)
 	} else {
 		log.Warn("not installed yet: install the app from the manifest URL, then set MEADOWBOARD_URL, MEADOWBOARD_CLIENT_ID, MEADOWBOARD_CLIENT_SECRET and MEADOWBOARD_SIGNING_SECRET",

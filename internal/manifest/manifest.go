@@ -11,6 +11,12 @@ const ID = "com.meadowboard.triage"
 // WebhookPath is where the server delivers events, relative to the base URL.
 const WebhookPath = "/hooks/meadowboard"
 
+// Paths of the declarative UI endpoints, relative to the base URL.
+const (
+	PanelPath    = "/ui/panel"
+	SettingsPath = "/ui/settings"
+)
+
 // Manifest is the subset of AppManifest that this app declares.
 type Manifest struct {
 	ManifestVersion int       `json:"manifest_version"`
@@ -25,6 +31,20 @@ type Manifest struct {
 	Scopes          []string  `json:"scopes"`
 	Events          []string  `json:"events,omitempty"`
 	Webhook         *Webhook  `json:"webhook,omitempty"`
+	UI              *UI       `json:"ui,omitempty"`
+}
+
+// UI declares the app's UI slots.
+type UI struct {
+	ItemSidePanel *Slot `json:"item_side_panel,omitempty"`
+	SettingsPage  *Slot `json:"settings_page,omitempty"`
+}
+
+// Slot is a declarative UI slot: the server posts to Endpoint and renders
+// the tree it answers with.
+type Slot struct {
+	Mode     string `json:"mode"`
+	Endpoint string `json:"endpoint"`
 }
 
 // Webhook is where the server delivers the events the app subscribes to.
@@ -57,10 +77,15 @@ func Build(base *url.URL, version string, locales []string) Manifest {
 		BaseURL: base.String(),
 		Locales: locales,
 		// items:read to read new items and find similar ones, items:propose
-		// to suggest changes, projects:read for the names of labels.
-		Scopes:  []string{"items:read", "items:propose", "projects:read"},
+		// to suggest changes, items:write to mark a duplicate when a person
+		// asks for it in the panel, projects:read for the names of labels.
+		Scopes:  []string{"items:read", "items:propose", "items:write", "projects:read"},
 		Events:  []string{"item.created"},
 		Webhook: &Webhook{URL: abs(base, WebhookPath)},
+		UI: &UI{
+			ItemSidePanel: &Slot{Mode: "declarative", Endpoint: abs(base, PanelPath)},
+			SettingsPage:  &Slot{Mode: "declarative", Endpoint: abs(base, SettingsPath)},
+		},
 	}
 }
 

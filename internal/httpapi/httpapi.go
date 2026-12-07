@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/meadowboard/app-triage/internal/manifest"
+	"github.com/meadowboard/app-triage/internal/triage"
 	"github.com/meadowboard/app-triage/locales"
 	"github.com/meadowboard/sdk-go/webhooks"
 )
@@ -25,6 +26,8 @@ type Server struct {
 	Verifier *webhooks.Verifier
 	// Queue triages new items in the background.
 	Queue Enqueuer
+	// Triager answers the UI. It is set together with Verifier.
+	Triager *triage.Triager
 
 	seen seenIDs
 }
@@ -41,6 +44,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /manifest.json", s.serveManifest)
 	mux.HandleFunc("GET /locales/{file}", s.serveCatalog)
 	mux.HandleFunc("POST "+manifest.WebhookPath, s.handleWebhook)
+	mux.HandleFunc("POST "+manifest.PanelPath, s.handlePanel)
+	mux.HandleFunc("POST "+manifest.SettingsPath, s.handleSettings)
 	return mux
 }
 

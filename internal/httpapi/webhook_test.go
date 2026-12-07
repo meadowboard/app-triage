@@ -180,3 +180,7 @@ func TestSeenIDs_Expire(t *testing.T) {
 		t.Error("remembered after 48 hours")
 	}
 }
+
+func unsignedPost(path, body string) *http.Request {
+	return httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+}

@@ -136,3 +136,12 @@ func (s *SDK) Propose(ctx context.Context, p mutations.Proposal) error {
 	_, err := s.Submit.Propose(ctx, p)
 	return err
 }
+
+// Link implements API.
+func (s *SDK) Link(ctx context.Context, from, to uuid.UUID) (gen.MutationResultStatus, error) {
+	res, err := s.Submit.LinkItems(ctx, gen.LinkItemsArgs{FromItemId: from, ToItemId: to, Kind: gen.LinkItemsArgsKindDuplicates})
+	if err != nil {
+		return "", err
+	}
+	return res.Status, nil
+}
