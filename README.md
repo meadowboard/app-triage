@@ -51,6 +51,18 @@ TRIAGE_BASE_URL=https://triage.example.com ./meadowboard-triage
 | `TRIAGE_LABEL_NEIGHBOURS` | How many of the closest items are considered for labels. Default `10`. |
 | `TRIAGE_LABEL_MIN_VOTES` | How many of them must carry a label for it to be suggested. Default `3`. |
 
+### As a container
+
+The `Dockerfile` builds a small image that runs the app as an unprivileged user on port 8080. It sets `TRIAGE_STATE_DIR` to `/var/lib/meadowboard-triage`; mount a volume there so the event feed keeps its position across container restarts.
+
+```sh
+docker build --build-arg VERSION=1.0.0 -t meadowboard-triage .
+docker run -p 8080:8080 -v triage-state:/var/lib/meadowboard-triage \
+  -e TRIAGE_BASE_URL=https://triage.example.com meadowboard-triage
+```
+
+If the app and Meadowboard run on the same private network, list the app's host name in the server's `MB_TRUSTED_APP_HOSTS`.
+
 ### Install
 
 1. Start the app with only `TRIAGE_BASE_URL`, so it serves its manifest.
