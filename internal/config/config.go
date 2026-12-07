@@ -4,8 +4,10 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/meadowboard/app-triage/internal/triage"
 	"golang.org/x/text/language"
@@ -30,6 +32,14 @@ type Config struct {
 	// Locale is the language the app writes proposal rationales in
 	// (TRIAGE_LOCALE, default "en").
 	Locale string
+
+	// StateDir is a directory the app may write to (TRIAGE_STATE_DIR). The
+	// catch-up feed keeps its position there, so after a restart it
+	// triages the items created while the app was down. Optional.
+	StateDir string
+	// CatchUpInterval is how often the catch-up feed looks for events
+	// (TRIAGE_CATCH_UP_INTERVAL, a Go duration from 5s to 1h, default 1m).
+	CatchUpInterval time.Duration
 }
 
 // Installation is what installing the app returned, plus the API URL.
@@ -69,6 +79,21 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 	}
 	if _, err := language.Parse(c.Locale); err != nil {
 		return nil, fmt.Errorf("config: TRIAGE_LOCALE: %w", err)
+	}
+
+	c.StateDir = getenv("TRIAGE_STATE_DIR")
+	if c.StateDir != "" {
+		if fi, err := os.Stat(c.StateDir); err != nil || !fi.IsDir() {
+			return nil, fmt.Errorf("config: TRIAGE_STATE_DIR: want an existing directory")
+		}
+	}
+	c.CatchUpInterval = time.Minute
+	if v := getenv("TRIAGE_CATCH_UP_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 5*time.Second || d > time.Hour {
+			return nil, fmt.Errorf("config: TRIAGE_CATCH_UP_INTERVAL: want a duration from 5s to 1h, such as 1m")
+		}
+		c.CatchUpInterval = d
 	}
 
 	c.Triage = triage.DefaultSettings
