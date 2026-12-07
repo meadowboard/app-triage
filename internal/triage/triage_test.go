@@ -3,12 +3,12 @@ package triage
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/meadowboard/app-triage/internal/triage/triagetest"
 	"github.com/meadowboard/app-triage/locales"
 	"github.com/meadowboard/sdk-go/meadowboard/gen"
 	"github.com/meadowboard/sdk-go/mutations"
@@ -44,61 +44,13 @@ func itoa(n int) string {
 	return string(b)
 }
 
-// fakeAPI is an in-memory Meadowboard for triage.
-type fakeAPI struct {
-	items      map[uuid.UUID]gen.ItemDetail
-	similar    []gen.SimilarItem
-	similarErr error
-	labels     []gen.Label
-	proposals  []gen.Proposal
-	proposed   []mutations.Proposal
-	projectGet int
-}
-
-func newFake(new gen.Item, similar ...gen.SimilarItem) *fakeAPI {
-	return &fakeAPI{
-		items:   map[uuid.UUID]gen.ItemDetail{new.Id: {Item: new}},
-		similar: similar,
-		labels: []gen.Label{
-			{Id: bugID, ProjectId: project, Name: "bug"},
-			{Id: uiID, ProjectId: project, Name: "ui"},
-		},
+func newFake(newItem gen.Item, similar ...gen.SimilarItem) *triagetest.Fake {
+	f := triagetest.New(newItem, similar...)
+	f.Labels = []gen.Label{
+		{Id: bugID, ProjectId: project, Name: "bug"},
+		{Id: uiID, ProjectId: project, Name: "ui"},
 	}
-}
-
-func (f *fakeAPI) Item(_ context.Context, id uuid.UUID) (*gen.ItemDetail, error) {
-	d, ok := f.items[id]
-	if !ok {
-		return nil, errors.New("item.not_found")
-	}
-	return &d, nil
-}
-
-func (f *fakeAPI) Similar(_ context.Context, _ gen.Item, minScore float32, limit int) ([]gen.SimilarItem, error) {
-	if f.similarErr != nil {
-		return nil, f.similarErr
-	}
-	var out []gen.SimilarItem
-	for _, s := range f.similar {
-		if s.Score >= minScore && len(out) < limit {
-			out = append(out, s)
-		}
-	}
-	return out, nil
-}
-
-func (f *fakeAPI) Project(_ context.Context, id uuid.UUID) (*gen.ProjectDetail, error) {
-	f.projectGet++
-	return &gen.ProjectDetail{Project: gen.Project{Id: id}, Labels: f.labels}, nil
-}
-
-func (f *fakeAPI) Proposals(context.Context, uuid.UUID) ([]gen.Proposal, error) {
-	return f.proposals, nil
-}
-
-func (f *fakeAPI) Propose(_ context.Context, p mutations.Proposal) error {
-	f.proposed = append(f.proposed, p)
-	return nil
+	return f
 }
 
 func newTriager(t *testing.T, api API) *Triager {
@@ -120,10 +72,10 @@ func TestTriage_ProposesTheClosestItemAsDuplicate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Proposed != 1 || len(api.proposed) != 1 {
-		t.Fatalf("proposed %d, want 1", len(api.proposed))
+	if out.Proposed != 1 || len(api.Proposed) != 1 {
+		t.Fatalf("proposed %d, want 1", len(api.Proposed))
 	}
-	p := api.proposed[0]
+	p := api.Proposed[0]
 	args, ok := p.Args.(gen.LinkItemsArgs)
 	if p.Name != mutations.NameLinkItems || !ok {
 		t.Fatalf("proposed %s %T", p.Name, p.Args)
@@ -144,8 +96,8 @@ func TestTriage_NothingCloseEnough(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(api.proposed) != 0 || out.Suggestions.Duplicate != nil {
-		t.Errorf("proposed %v", api.proposed)
+	if len(api.Proposed) != 0 || out.Suggestions.Duplicate != nil {
+		t.Errorf("proposed %v", api.Proposed)
 	}
 	if len(out.Suggestions.Similar) != 1 {
 		t.Errorf("similar = %v, want the item at 0.85 listed", out.Suggestions.Similar)
@@ -166,10 +118,10 @@ func TestTriage_SuggestsLabelsMostNeighboursCarry(t *testing.T) {
 		t.Fatal(err)
 	}
 	// ui: 3 of 4 neighbours. bug: 2 of 4, not enough votes and not a majority.
-	if len(api.proposed) != 1 {
-		t.Fatalf("proposed %d, want 1: %+v", len(api.proposed), api.proposed)
+	if len(api.Proposed) != 1 {
+		t.Fatalf("proposed %d, want 1: %+v", len(api.Proposed), api.Proposed)
 	}
-	p := api.proposed[0]
+	p := api.Proposed[0]
 	args, ok := p.Args.(gen.AddLabelArgs)
 	if p.Name != mutations.NameAddLabel || !ok || args.ItemId != newItem.Id || args.LabelId != uiID {
 		t.Fatalf("proposed %s %+v", p.Name, p.Args)
@@ -189,22 +141,22 @@ func TestTriage_SkipsLabelsTheItemHas(t *testing.T) {
 	if _, err := newTriager(t, api).Triage(context.Background(), newItem.Id); err != nil {
 		t.Fatal(err)
 	}
-	if len(api.proposed) != 0 || api.projectGet != 0 {
-		t.Errorf("proposed %+v", api.proposed)
+	if len(api.Proposed) != 0 || api.ProjectGets != 0 {
+		t.Errorf("proposed %+v", api.Proposed)
 	}
 }
 
 func TestTriage_DoesNotProposeTwice(t *testing.T) {
 	newItem := item(20, "Crash when saving")
 	old := item(12, "App crashes on save")
-	for name, setup := range map[string]func(*fakeAPI){
-		"already linked the other way": func(f *fakeAPI) {
-			d := f.items[newItem.Id]
+	for name, setup := range map[string]func(*triagetest.Fake){
+		"already linked the other way": func(f *triagetest.Fake) {
+			d := f.Items[newItem.Id]
 			d.Links = []gen.ItemLink{{FromItemId: old.Id, ToItemId: newItem.Id, Kind: gen.ItemLinkKindDuplicates}}
-			f.items[newItem.Id] = d
+			f.Items[newItem.Id] = d
 		},
-		"proposed before and rejected": func(f *fakeAPI) {
-			f.proposals = []gen.Proposal{{
+		"proposed before and rejected": func(f *triagetest.Fake) {
+			f.Previous = []gen.Proposal{{
 				Status: gen.ProposalStatusRejected,
 				Mutation: gen.ProposedMutation{Name: gen.ProposedMutationNameLinkItems, Args: map[string]any{
 					"from_item_id": strings.ToUpper(newItem.Id.String()), "to_item_id": old.Id.String(), "kind": "duplicates",
@@ -218,8 +170,8 @@ func TestTriage_DoesNotProposeTwice(t *testing.T) {
 			if _, err := newTriager(t, api).Triage(context.Background(), newItem.Id); err != nil {
 				t.Fatal(err)
 			}
-			if len(api.proposed) != 0 {
-				t.Errorf("proposed %+v", api.proposed)
+			if len(api.Proposed) != 0 {
+				t.Errorf("proposed %+v", api.Proposed)
 			}
 		})
 	}
@@ -227,14 +179,14 @@ func TestTriage_DoesNotProposeTwice(t *testing.T) {
 	t.Run("label proposed before", func(t *testing.T) {
 		labelled := item(20, "Button misaligned")
 		api := newFake(labelled, sim(item(1, "a", uiID), 0.88), sim(item(2, "b", uiID), 0.87), sim(item(3, "c", uiID), 0.86))
-		api.proposals = []gen.Proposal{{Mutation: gen.ProposedMutation{Name: gen.ProposedMutationNameAddLabel, Args: map[string]any{
+		api.Previous = []gen.Proposal{{Mutation: gen.ProposedMutation{Name: gen.ProposedMutationNameAddLabel, Args: map[string]any{
 			"item_id": labelled.Id.String(), "label_id": uiID.String(),
 		}}}}
 		if _, err := newTriager(t, api).Triage(context.Background(), labelled.Id); err != nil {
 			t.Fatal(err)
 		}
-		if len(api.proposed) != 0 {
-			t.Errorf("proposed %+v", api.proposed)
+		if len(api.Proposed) != 0 {
+			t.Errorf("proposed %+v", api.Proposed)
 		}
 	})
 }
@@ -255,8 +207,8 @@ func TestTriage_NeverUsesRestrictedItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(api.proposed) != 0 {
-		t.Errorf("proposed %+v", api.proposed)
+	if len(api.Proposed) != 0 {
+		t.Errorf("proposed %+v", api.Proposed)
 	}
 	if len(out.Suggestions.Similar) != 1 || out.Suggestions.Similar[0].Item.Id != ended.Id {
 		t.Errorf("similar = %+v, want only the item whose embargo ended", out.Suggestions.Similar)
@@ -270,7 +222,7 @@ func TestTriage_NeverUsesRestrictedItems(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(api.proposed) != 0 || len(out.Suggestions.Similar) != 0 {
+		if len(api.Proposed) != 0 || len(out.Suggestions.Similar) != 0 {
 			t.Errorf("triaged a confidential item: %+v", out.Suggestions)
 		}
 	})
@@ -285,7 +237,7 @@ func TestTriage_IgnoresOtherProjectsAndItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(api.proposed) != 0 || len(out.Suggestions.Similar) != 0 {
+	if len(api.Proposed) != 0 || len(out.Suggestions.Similar) != 0 {
 		t.Errorf("suggestions = %+v", out.Suggestions)
 	}
 }
@@ -293,7 +245,7 @@ func TestTriage_IgnoresOtherProjectsAndItself(t *testing.T) {
 func TestTriage_SimilarityUnavailable(t *testing.T) {
 	newItem := item(20, "Crash")
 	api := newFake(newItem)
-	api.similarErr = ErrSimilarityUnavailable
+	api.SimilarErr = ErrSimilarityUnavailable
 	_, err := newTriager(t, api).Triage(context.Background(), newItem.Id)
 	if !IsUnavailable(err) {
 		t.Errorf("err = %v, want unavailable", err)

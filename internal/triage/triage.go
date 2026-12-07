@@ -36,6 +36,9 @@ type API interface {
 	Proposals(ctx context.Context, itemID uuid.UUID) ([]gen.Proposal, error)
 	// Propose creates a proposal for a person to review.
 	Propose(ctx context.Context, p mutations.Proposal) error
+	// Link marks from as a duplicate of to. The server applies it, or
+	// turns it into a proposal when its policy for the app says so.
+	Link(ctx context.Context, from, to uuid.UUID) (gen.MutationResultStatus, error)
 }
 
 // Settings tune the suggestions.
