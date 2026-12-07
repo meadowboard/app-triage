@@ -13,10 +13,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/meadowboard/app-triage/internal/access"
+	"github.com/meadowboard/app-triage/internal/catchup"
 	"github.com/meadowboard/app-triage/internal/config"
 	"github.com/meadowboard/app-triage/internal/httpapi"
 	"github.com/meadowboard/app-triage/internal/manifest"
@@ -84,6 +86,14 @@ func run(log *slog.Logger) error {
 		srv.Queue, srv.Triager = q, t
 		srv.Access = &access.Checker{API: access.SDK{Client: client}, Now: time.Now}
 		go q.Run(ctx, 4)
+		feed := &catchup.Runner{Client: client, Triage: q.TriageNow, Interval: cfg.CatchUpInterval, Log: log}
+		if cfg.StateDir != "" {
+			feed.Cursor = &catchup.FileCursor{Path: filepath.Join(cfg.StateDir, "catch-up.json"),
+				APIURL: inst.APIURL, ClientID: inst.ClientID}
+		} else {
+			log.Warn("TRIAGE_STATE_DIR is not set: items created while the app is down are not triaged after a restart")
+		}
+		go func() { _ = feed.Run(ctx) }()
 	} else {
 		log.Warn("not installed yet: install the app from the manifest URL, then set MEADOWBOARD_URL, MEADOWBOARD_CLIENT_ID, MEADOWBOARD_CLIENT_SECRET and MEADOWBOARD_SIGNING_SECRET",
 			"manifest_url", cfg.BaseURL.String()+"/manifest.json")

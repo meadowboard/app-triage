@@ -96,3 +96,29 @@ func TestFromEnv_TriageSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestFromEnv_CatchUp(t *testing.T) {
+	dir := t.TempDir()
+	c, err := FromEnv(env(map[string]string{"TRIAGE_BASE_URL": "https://triage.example.com"}))
+	if err != nil || c.StateDir != "" || c.CatchUpInterval.String() != "1m0s" {
+		t.Fatalf("defaults: %+v, %v", c, err)
+	}
+	c, err = FromEnv(env(map[string]string{"TRIAGE_BASE_URL": "https://triage.example.com",
+		"TRIAGE_STATE_DIR": dir, "TRIAGE_CATCH_UP_INTERVAL": "30s"}))
+	if err != nil || c.StateDir != dir || c.CatchUpInterval.String() != "30s" {
+		t.Fatalf("set: %+v, %v", c, err)
+	}
+	for k, v := range map[string]string{
+		"TRIAGE_STATE_DIR":         dir + "/missing",
+		"TRIAGE_CATCH_UP_INTERVAL": "1s",
+	} {
+		if _, err := FromEnv(env(map[string]string{"TRIAGE_BASE_URL": "https://triage.example.com", k: v})); err == nil {
+			t.Errorf("%s=%q: no error", k, v)
+		}
+	}
+	for _, v := range []string{"2h", "soon"} {
+		if _, err := FromEnv(env(map[string]string{"TRIAGE_BASE_URL": "https://triage.example.com", "TRIAGE_CATCH_UP_INTERVAL": v})); err == nil {
+			t.Errorf("TRIAGE_CATCH_UP_INTERVAL=%q: no error", v)
+		}
+	}
+}
