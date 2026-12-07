@@ -8,6 +8,9 @@ import "net/url"
 // installed app by it.
 const ID = "com.meadowboard.triage"
 
+// WebhookPath is where the server delivers events, relative to the base URL.
+const WebhookPath = "/hooks/meadowboard"
+
 // Manifest is the subset of AppManifest that this app declares.
 type Manifest struct {
 	ManifestVersion int       `json:"manifest_version"`
@@ -20,6 +23,13 @@ type Manifest struct {
 	BaseURL         string    `json:"base_url"`
 	Locales         []string  `json:"locales"`
 	Scopes          []string  `json:"scopes"`
+	Events          []string  `json:"events,omitempty"`
+	Webhook         *Webhook  `json:"webhook,omitempty"`
+}
+
+// Webhook is where the server delivers the events the app subscribes to.
+type Webhook struct {
+	URL string `json:"url"`
 }
 
 // Publisher says who publishes the app.
@@ -46,6 +56,17 @@ func Build(base *url.URL, version string, locales []string) Manifest {
 		License: "Apache-2.0",
 		BaseURL: base.String(),
 		Locales: locales,
-		Scopes:  []string{},
+		// items:read to read new items and find similar ones, items:propose
+		// to suggest changes, projects:read for the names of labels.
+		Scopes:  []string{"items:read", "items:propose", "projects:read"},
+		Events:  []string{"item.created"},
+		Webhook: &Webhook{URL: abs(base, WebhookPath)},
 	}
+}
+
+// abs returns the absolute URL of path under base. The manifest uses
+// absolute URLs: a path starting with "/" would resolve against the host
+// alone and lose a base URL's own path.
+func abs(base *url.URL, path string) string {
+	return base.String() + path
 }

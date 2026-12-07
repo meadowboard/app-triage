@@ -34,3 +34,11 @@ type fakeT struct {
 
 func (f *fakeT) Errorf(string, ...any) { f.failed = true }
 func (f *fakeT) Helper()               {}
+
+func TestBuild_URLsKeepTheBasePath(t *testing.T) {
+	base, _ := url.Parse("https://example.com/triage")
+	m := Build(base, "0.1.0", []string{"en"})
+	if m.Webhook == nil || m.Webhook.URL != "https://example.com/triage/hooks/meadowboard" {
+		t.Errorf("webhook = %+v", m.Webhook)
+	}
+}
