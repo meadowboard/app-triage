@@ -122,9 +122,7 @@ func ItemPanel(m Messages, p Panel) Node {
 				Label: t("panel.label", map[string]any{"label": l.Label.Name}),
 				Value: t("panel.label.votes", map[string]any{"votes": l.Votes, "of": l.Of}),
 			}}}
-			if b, ok := proposalBadge(t, p.Proposals, func(pr gen.Proposal) bool {
-				return pr.Mutation.Name == gen.ProposedMutationNameAddLabel && argEq(pr, "label_id", l.Label.Id)
-			}); ok {
+			if b, ok := proposalBadge(t, triage.LabelProposals(p.Proposals, s.Item.Id, l.Label.Id)); ok {
 				row.Children = append(row.Children, b)
 			}
 			list.Children = append(list.Children, row)
@@ -183,14 +181,10 @@ func candidate(t func(string, map[string]any) string, p Panel, c triage.Candidat
 			Text: t("panel.candidate.score", map[string]any{"score": triage.Percent(p.Locale, c.Score)}),
 		}},
 	}
-	if isLinked(p.Links, self, c.Item.Id) {
+	if triage.Linked(p.Links, self, c.Item.Id) {
 		return withChild(row, Node{Type: "badge", Label: t("panel.status.linked", nil), Tone: "success"})
 	}
-	b, proposed := proposalBadge(t, p.Proposals, func(pr gen.Proposal) bool {
-		return pr.Mutation.Name == gen.ProposedMutationNameLinkItems &&
-			(argEq(pr, "from_item_id", self) && argEq(pr, "to_item_id", c.Item.Id) ||
-				argEq(pr, "from_item_id", c.Item.Id) && argEq(pr, "to_item_id", self))
-	})
+	b, proposed := proposalBadge(t, triage.LinkProposals(p.Proposals, self, c.Item.Id))
 	if proposed {
 		row = withChild(row, b)
 	}
@@ -209,13 +203,10 @@ func withChild(n Node, c Node) Node {
 	return n
 }
 
-// proposalBadge returns a badge for the newest matching proposal.
-// Proposals come newest first.
-func proposalBadge(t func(string, map[string]any) string, ps []gen.Proposal, match func(gen.Proposal) bool) (Node, bool) {
+// proposalBadge returns a badge for the newest of the proposals, which
+// come newest first.
+func proposalBadge(t func(string, map[string]any) string, ps []gen.Proposal) (Node, bool) {
 	for _, pr := range ps {
-		if !match(pr) {
-			continue
-		}
 		switch pr.Status {
 		case gen.ProposalStatusOpen:
 			return Node{Type: "badge", Label: t("panel.status.open", nil), Tone: "info"}, true
@@ -228,22 +219,6 @@ func proposalBadge(t func(string, map[string]any) string, ps []gen.Proposal, mat
 		}
 	}
 	return Node{}, false
-}
-
-func argEq(p gen.Proposal, key string, id uuid.UUID) bool {
-	s, _ := p.Mutation.Args[key].(string)
-	got, err := uuid.Parse(s)
-	return err == nil && got == id
-}
-
-func isLinked(links []gen.ItemLink, a, b uuid.UUID) bool {
-	for _, l := range links {
-		if l.Kind == gen.ItemLinkKindDuplicates &&
-			(l.FromItemId == a && l.ToItemId == b || l.FromItemId == b && l.ToItemId == a) {
-			return true
-		}
-	}
-	return false
 }
 
 // SettingsPage returns the tree of the settings page. The settings are

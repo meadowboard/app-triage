@@ -26,8 +26,10 @@ type Server struct {
 	Verifier *webhooks.Verifier
 	// Queue triages new items in the background.
 	Queue Enqueuer
-	// Triager answers the UI. It is set together with Verifier.
+	// Triager answers the UI and tools. It is set together with Verifier.
 	Triager *triage.Triager
+	// Access checks what the person an agent acts for may see.
+	Access AccessChecker
 
 	seen seenIDs
 }
@@ -46,6 +48,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+manifest.WebhookPath, s.handleWebhook)
 	mux.HandleFunc("POST "+manifest.PanelPath, s.handlePanel)
 	mux.HandleFunc("POST "+manifest.SettingsPath, s.handleSettings)
+	mux.HandleFunc("POST "+manifest.TriageItemToolPath, s.handleTriageItem)
 	return mux
 }
 

@@ -37,5 +37,10 @@
   "settings.locale": "Language of suggestions",
   "settings.locale.value": "{locale}",
   "settings.version": "App version",
-  "settings.version.value": "{version}"
+  "settings.version.value": "{version}",
+  "tools.triage_item.description": "Triage an item: its most similar items in the project, a likely duplicate, labels that similar items carry, and the state of what Triage proposed. With propose set, also propose the duplicate link and labels for a person to review.",
+  "tools.error.args": "Give item_id as a UUID, and optionally propose as true or false.",
+  "tools.error.item_not_found": "No such item, or the person you act for can’t see it.",
+  "tools.error.unavailable": "Similar items can’t be found right now: the workspace has no embedding model, or it is still processing items.",
+  "tools.error.failed": "Triage couldn’t finish. Try again later."
 }

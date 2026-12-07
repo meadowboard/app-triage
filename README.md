@@ -17,6 +17,8 @@ Every suggestion is a proposal: a person approves or rejects it in the review qu
 
 On every item, the **Triage panel** lists the most similar items of the project with their similarity and the status of what Triage proposed. A person can mark one of them as a duplicate right there, and "Check again" triages the item again. The app's **settings page** shows the settings it runs with.
 
+Agents get one tool through Meadowboard's MCP server, `triage__triage_item`. Given an `item_id`, it returns the item's most similar items, the likely duplicate, the suggested labels and the state of Triage's proposals for them, as structured content. With `propose: true` it also makes the proposals. It answers only about items the person the agent acts for can see. Because the app can check only workspace roles and project visibility, not project or team membership, it answers guests only about public projects and members only about workspace and public projects; owners and admins can ask about any project.
+
 Similarity search needs an embedding provider configured for the workspace. Without one, Triage skips new items and logs why.
 
 ## Run it
@@ -44,7 +46,7 @@ TRIAGE_BASE_URL=https://triage.example.com ./meadowboard-triage
 ### Install
 
 1. Start the app with only `TRIAGE_BASE_URL`, so it serves its manifest.
-2. As a workspace owner or admin, install the app from `https://triage.example.com/manifest.json` and grant its scopes: `items:read` (read new items and find similar ones), `items:propose` (suggest changes), `items:write` (mark a duplicate when a person asks for it in the panel) and `projects:read` (label names). Without `items:write`, everything but the panel's "Mark as duplicate" button works.
+2. As a workspace owner or admin, install the app from `https://triage.example.com/manifest.json` and grant its scopes: `items:read` (read new items and find similar ones), `items:propose` (suggest changes), `items:write` (mark a duplicate when a person asks for it in the panel), `projects:read` (label names and project visibility) and `members:read` (workspace roles, to check what an agent's person may see). Without `items:write`, everything but the panel's "Mark as duplicate" button works.
 3. Restart the app with `MEADOWBOARD_URL`, `MEADOWBOARD_CLIENT_ID`, `MEADOWBOARD_CLIENT_SECRET` and `MEADOWBOARD_SIGNING_SECRET` from the installation.
 
 The app keeps no data of its own. It remembers delivery ids in memory to drop retries; after a restart a retried delivery is triaged again, which proposes nothing new.
@@ -56,6 +58,7 @@ The app keeps no data of its own. It remembers delivery ids in memory to drop re
 | `POST /hooks/meadowboard` | Signed event deliveries (`item.created`) |
 | `POST /ui/panel` | The item side panel (signed declarative UI calls) |
 | `POST /ui/settings` | The settings page (signed declarative UI calls) |
+| `POST /mcp/triage_item` | The `triage_item` tool (signed tool calls) |
 | `GET /healthz` | `204` while the app runs |
 
 When `TRIAGE_BASE_URL` has a path, such as `https://example.com/triage`, every path above is served under it.

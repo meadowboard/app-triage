@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/meadowboard/app-triage/internal/access"
 	"github.com/meadowboard/app-triage/internal/config"
 	"github.com/meadowboard/app-triage/internal/httpapi"
 	"github.com/meadowboard/app-triage/internal/manifest"
@@ -81,6 +82,7 @@ func run(log *slog.Logger) error {
 		}
 		q := triage.NewQueue(t, log, 256)
 		srv.Queue, srv.Triager = q, t
+		srv.Access = &access.Checker{API: access.SDK{Client: client}, Now: time.Now}
 		go q.Run(ctx, 4)
 	} else {
 		log.Warn("not installed yet: install the app from the manifest URL, then set MEADOWBOARD_URL, MEADOWBOARD_CLIENT_ID, MEADOWBOARD_CLIENT_SECRET and MEADOWBOARD_SIGNING_SECRET",
