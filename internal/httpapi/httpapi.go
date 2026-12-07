@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/meadowboard/app-triage/internal/manifest"
 	"github.com/meadowboard/app-triage/locales"
+	"github.com/meadowboard/sdk-go/webhooks"
 )
 
 // Server holds what the handlers need.
@@ -17,16 +19,28 @@ type Server struct {
 	Manifest manifest.Manifest
 	Catalog  *locales.Catalog
 	Log      *slog.Logger
+	// Verifier checks the signatures of requests from the server. It is
+	// nil until the app is configured with its installation's signing
+	// secret; signed endpoints answer 503 until then.
+	Verifier *webhooks.Verifier
+	// Queue triages new items in the background.
+	Queue Enqueuer
+
+	seen seenIDs
 }
 
 // Handler returns the app's routes.
 func (s *Server) Handler() http.Handler {
+	if s.seen.now == nil {
+		s.seen.now = time.Now
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /manifest.json", s.serveManifest)
 	mux.HandleFunc("GET /locales/{file}", s.serveCatalog)
+	mux.HandleFunc("POST "+manifest.WebhookPath, s.handleWebhook)
 	return mux
 }
 

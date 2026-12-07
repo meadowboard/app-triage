@@ -1,0 +1,325 @@
+// Package triage decides what to suggest for an item: a likely duplicate
+// and labels that similar items carry. It proposes each suggestion for a
+// person to review and never applies one itself.
+package triage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/meadowboard/sdk-go/meadowboard"
+	"github.com/meadowboard/sdk-go/meadowboard/gen"
+	"github.com/meadowboard/sdk-go/mutations"
+)
+
+// ErrSimilarityUnavailable means the workspace has no embedding provider,
+// or is still embedding its items for a new model.
+var ErrSimilarityUnavailable = errors.New("triage: similarity search is unavailable")
+
+// API is what triage needs from the Meadowboard API. SDK implements it
+// with the public API; tests use a fake.
+type API interface {
+	// Item returns an item with its links.
+	Item(ctx context.Context, id uuid.UUID) (*gen.ItemDetail, error)
+	// Similar returns the items of the project closest to the item, at or
+	// above minScore, closest first. It returns ErrSimilarityUnavailable
+	// when the server can't compare items.
+	Similar(ctx context.Context, item gen.Item, minScore float32, limit int) ([]gen.SimilarItem, error)
+	// Project returns a project with its labels.
+	Project(ctx context.Context, id uuid.UUID) (*gen.ProjectDetail, error)
+	// Proposals returns every proposal the app made for the item.
+	Proposals(ctx context.Context, itemID uuid.UUID) ([]gen.Proposal, error)
+	// Propose creates a proposal for a person to review.
+	Propose(ctx context.Context, p mutations.Proposal) error
+}
+
+// Settings tune the suggestions.
+type Settings struct {
+	// DuplicateMinScore is the similarity at or above which the closest
+	// item is proposed as a duplicate.
+	DuplicateMinScore float32
+	// LabelMinScore is the similarity at or above which an item counts as
+	// a neighbour whose labels may be suggested.
+	LabelMinScore float32
+	// LabelNeighbours is how many of the closest items are considered for
+	// labels.
+	LabelNeighbours int
+	// LabelMinVotes is how many neighbours must carry a label, and more
+	// than half of them must, for it to be suggested.
+	LabelMinVotes int
+}
+
+// DefaultSettings are the settings used when none are configured.
+var DefaultSettings = Settings{
+	DuplicateMinScore: 0.9,
+	LabelMinScore:     0.8,
+	LabelNeighbours:   10,
+	LabelMinVotes:     3,
+}
+
+// Messages formats the text of proposals.
+type Messages interface {
+	Format(locale, key string, args map[string]any) string
+}
+
+// Triager makes the suggestions.
+type Triager struct {
+	API      API
+	Settings Settings
+	Messages Messages
+	// Locale is the language of proposal rationales, which reviewers
+	// read in the Meadowboard client.
+	Locale string
+	// Now returns the current time; restricted items are judged by it.
+	Now func() time.Time
+}
+
+// Candidate is an item similar to the triaged one.
+type Candidate struct {
+	Item  gen.Item
+	Score float32
+}
+
+// LabelSuggestion is a label that most of the closest items carry.
+type LabelSuggestion struct {
+	Label gen.Label
+	// Votes of Of neighbours carry the label.
+	Votes, Of int
+}
+
+// Suggestions are what triage found for an item.
+type Suggestions struct {
+	Item gen.Item
+	// Duplicate is the closest item when it scores at least
+	// DuplicateMinScore, or nil.
+	Duplicate *Candidate
+	// Similar are the closest items at or above the lower of the two
+	// thresholds, closest first.
+	Similar []Candidate
+	// Labels the item doesn't have yet, most votes first.
+	Labels []LabelSuggestion
+}
+
+// Restricted reports whether an item is confidential or under embargo at
+// now. Triage never looks at or shows restricted items: who may see them
+// depends on explicit access the app can't check.
+func Restricted(it gen.Item, now time.Time) bool {
+	if it.Confidential {
+		return true
+	}
+	until, err := it.EmbargoUntil.Get()
+	return err == nil && until.After(now)
+}
+
+// Analyze finds the suggestions for item without changing anything.
+func (t *Triager) Analyze(ctx context.Context, item gen.Item) (*Suggestions, error) {
+	s := t.Settings
+	now := t.Now()
+	out := &Suggestions{Item: item}
+	if Restricted(item, now) {
+		return out, nil
+	}
+	minScore := min(s.DuplicateMinScore, s.LabelMinScore)
+	limit := max(s.LabelNeighbours, 5)
+	results, err := t.API.Similar(ctx, item, minScore, limit)
+	if err != nil {
+		return nil, err
+	}
+	var neighbours []gen.Item
+	for _, r := range results {
+		// Check what the server should have done already: the same project,
+		// not the item itself, at or above the threshold.
+		if r.Item.Id == item.Id || r.Item.ProjectId != item.ProjectId || r.Score < minScore || Restricted(r.Item, now) {
+			continue
+		}
+		out.Similar = append(out.Similar, Candidate{Item: r.Item, Score: r.Score})
+		if r.Score >= s.LabelMinScore && len(neighbours) < s.LabelNeighbours {
+			neighbours = append(neighbours, r.Item)
+		}
+	}
+	slices.SortStableFunc(out.Similar, func(a, b Candidate) int {
+		switch {
+		case a.Score > b.Score:
+			return -1
+		case a.Score < b.Score:
+			return 1
+		}
+		return 0
+	})
+	if len(out.Similar) > 0 && out.Similar[0].Score >= s.DuplicateMinScore {
+		best := out.Similar[0]
+		out.Duplicate = &best
+	}
+	if len(neighbours) > 0 {
+		labels, err := t.suggestLabels(ctx, item, neighbours)
+		if err != nil {
+			return nil, err
+		}
+		out.Labels = labels
+	}
+	return out, nil
+}
+
+func (t *Triager) suggestLabels(ctx context.Context, item gen.Item, neighbours []gen.Item) ([]LabelSuggestion, error) {
+	votes := map[uuid.UUID]int{}
+	for _, n := range neighbours {
+		for _, id := range uniq(n.LabelIds) {
+			votes[id]++
+		}
+	}
+	for _, id := range item.LabelIds {
+		delete(votes, id)
+	}
+	var winners []uuid.UUID
+	for id, v := range votes {
+		if v >= t.Settings.LabelMinVotes && 2*v > len(neighbours) {
+			winners = append(winners, id)
+		}
+	}
+	if len(winners) == 0 {
+		return nil, nil
+	}
+	project, err := t.API.Project(ctx, item.ProjectId)
+	if err != nil {
+		return nil, err
+	}
+	var out []LabelSuggestion
+	for _, l := range project.Labels {
+		if slices.Contains(winners, l.Id) {
+			out = append(out, LabelSuggestion{Label: l, Votes: votes[l.Id], Of: len(neighbours)})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b LabelSuggestion) int {
+		if a.Votes != b.Votes {
+			return b.Votes - a.Votes
+		}
+		return strings.Compare(a.Label.Name, b.Label.Name)
+	})
+	return out, nil
+}
+
+func uniq(ids []uuid.UUID) []uuid.UUID {
+	out := slices.Clone(ids)
+	slices.SortFunc(out, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	return slices.Compact(out)
+}
+
+// Outcome says what Triage did for an item.
+type Outcome struct {
+	Suggestions *Suggestions
+	// Proposed counts the new proposals.
+	Proposed int
+}
+
+// Triage analyses an item and proposes each suggestion that isn't on the
+// item yet and that the app hasn't proposed before. A suggestion a person
+// already rejected is not proposed again.
+func (t *Triager) Triage(ctx context.Context, itemID uuid.UUID) (*Outcome, error) {
+	detail, err := t.API.Item(ctx, itemID)
+	if err != nil {
+		return nil, err
+	}
+	item := detail.Item
+	sug, err := t.Analyze(ctx, item)
+	if err != nil {
+		return nil, err
+	}
+	out := &Outcome{Suggestions: sug}
+	if sug.Duplicate == nil && len(sug.Labels) == 0 {
+		return out, nil
+	}
+	previous, err := t.API.Proposals(ctx, item.Id)
+	if err != nil {
+		return nil, err
+	}
+
+	if d := sug.Duplicate; d != nil && !linked(detail.Links, item.Id, d.Item.Id) && !proposedLink(previous, item.Id, d.Item.Id) {
+		err := t.API.Propose(ctx, mutations.Proposal{
+			Name: mutations.NameLinkItems,
+			Args: gen.LinkItemsArgs{FromItemId: item.Id, ToItemId: d.Item.Id, Kind: gen.LinkItemsArgsKindDuplicates},
+			Rationale: t.Messages.Format(t.Locale, "proposal.duplicate", map[string]any{
+				"number":       item.Number,
+				"other_number": d.Item.Number,
+				"other_title":  d.Item.Title,
+				"score":        Percent(t.Locale, d.Score),
+			}),
+		})
+		if err != nil {
+			return out, fmt.Errorf("propose duplicate: %w", err)
+		}
+		out.Proposed++
+	}
+	for _, l := range sug.Labels {
+		if proposedLabel(previous, item.Id, l.Label.Id) {
+			continue
+		}
+		err := t.API.Propose(ctx, mutations.Proposal{
+			Name: mutations.NameAddLabel,
+			Args: gen.AddLabelArgs{ItemId: item.Id, LabelId: l.Label.Id},
+			Rationale: t.Messages.Format(t.Locale, "proposal.label", map[string]any{
+				"label": l.Label.Name,
+				"votes": l.Votes,
+				"of":    l.Of,
+			}),
+		})
+		if err != nil {
+			return out, fmt.Errorf("propose label: %w", err)
+		}
+		out.Proposed++
+	}
+	return out, nil
+}
+
+// linked reports whether a and b are already linked as duplicates, in
+// either direction.
+func linked(links []gen.ItemLink, a, b uuid.UUID) bool {
+	for _, l := range links {
+		if l.Kind == gen.ItemLinkKindDuplicates &&
+			(l.FromItemId == a && l.ToItemId == b || l.FromItemId == b && l.ToItemId == a) {
+			return true
+		}
+	}
+	return false
+}
+
+func proposedLink(ps []gen.Proposal, a, b uuid.UUID) bool {
+	for _, p := range ps {
+		if p.Mutation.Name != gen.ProposedMutationNameLinkItems || arg(p, "kind") != string(gen.LinkItemsArgsKindDuplicates) {
+			continue
+		}
+		from, to := arg(p, "from_item_id"), arg(p, "to_item_id")
+		if from == a.String() && to == b.String() || from == b.String() && to == a.String() {
+			return true
+		}
+	}
+	return false
+}
+
+func proposedLabel(ps []gen.Proposal, item, label uuid.UUID) bool {
+	for _, p := range ps {
+		if p.Mutation.Name == gen.ProposedMutationNameAddLabel &&
+			arg(p, "item_id") == item.String() && arg(p, "label_id") == label.String() {
+			return true
+		}
+	}
+	return false
+}
+
+func arg(p gen.Proposal, key string) string {
+	s, _ := p.Mutation.Args[key].(string)
+	return strings.ToLower(s)
+}
+
+// IsUnavailable reports whether err means similarity search can't run now.
+func IsUnavailable(err error) bool {
+	if errors.Is(err, ErrSimilarityUnavailable) {
+		return true
+	}
+	var p *meadowboard.Problem
+	return errors.As(err, &p) && p.ReasonKey == "search.embeddings_unavailable"
+}

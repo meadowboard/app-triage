@@ -1,4 +1,6 @@
 {
   "app.name": "Triage",
-  "app.description": "Finds likely duplicates of new items and suggests labels, then asks a person to review each change."
+  "app.description": "Finds likely duplicates of new items and suggests labels, then asks a person to review each change.",
+  "proposal.duplicate": "#{number} looks like a duplicate of #{other_number} “{other_title}” ({score} similar).",
+  "proposal.label": "{votes} of the {of} most similar items have the label “{label}”."
 }
