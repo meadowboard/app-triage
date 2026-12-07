@@ -1,0 +1,4 @@
+{
+  "app.name": "Triage",
+  "app.description": "Finds likely duplicates of new items and suggests labels, then asks a person to review each change."
+}
