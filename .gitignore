@@ -1,3 +1,4 @@
 /.specs/
 /coverage.out
 /meadowboard-triage
+/.e2e/

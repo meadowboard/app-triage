@@ -70,10 +70,13 @@ Requires Go 1.27.
 ```sh
 make specs   # fetch the specs pinned in SPECS_VERSION into .specs/
 make test    # unit and contract tests
+make e2e     # end-to-end tests against a real server (needs Docker)
 make lint    # golangci-lint
 ```
 
 The contract tests validate the manifest, UI trees and tool results against the schemas in the pinned specs. `SPECS_VERSION` names the `meadowboard/server` release or commit they come from.
+
+The end-to-end tests in `e2e/` build the server at the commit pinned in `e2e/SERVER_VERSION`, start it with PostgreSQL and a test mail server, sign in as the workspace owner, and install the app from its manifest. They then check what the app does through the public API: proposals for new items delivered by webhook, the side panel and settings page, the `triage_item` tool, and that confidential items never show up.
 
 Messages live in `locales/` as ICU MessageFormat. Add new keys to `en.json` only; translations come from Weblate.
 
