@@ -17,6 +17,12 @@ const (
 	SettingsPath = "/ui/settings"
 )
 
+// TriageItemToolPath is the endpoint of the triage_item tool.
+const TriageItemToolPath = "/mcp/triage_item"
+
+// ToolPrefix prefixes the app's tool names for agents: triage__triage_item.
+const ToolPrefix = "triage"
+
 // Manifest is the subset of AppManifest that this app declares.
 type Manifest struct {
 	ManifestVersion int       `json:"manifest_version"`
@@ -32,6 +38,16 @@ type Manifest struct {
 	Events          []string  `json:"events,omitempty"`
 	Webhook         *Webhook  `json:"webhook,omitempty"`
 	UI              *UI       `json:"ui,omitempty"`
+	MCPToolPrefix   string    `json:"mcp_tool_prefix,omitempty"`
+	MCPTools        []Tool    `json:"mcp_tools,omitempty"`
+}
+
+// Tool is an MCP tool the app offers agents through the core MCP server.
+type Tool struct {
+	Name           string         `json:"name"`
+	DescriptionKey string         `json:"description_key"`
+	InputSchema    map[string]any `json:"input_schema"`
+	Endpoint       string         `json:"endpoint"`
 }
 
 // UI declares the app's UI slots.
@@ -78,14 +94,32 @@ func Build(base *url.URL, version string, locales []string) Manifest {
 		Locales: locales,
 		// items:read to read new items and find similar ones, items:propose
 		// to suggest changes, items:write to mark a duplicate when a person
-		// asks for it in the panel, projects:read for the names of labels.
-		Scopes:  []string{"items:read", "items:propose", "items:write", "projects:read"},
+		// asks for it in the panel, projects:read for the names of labels
+		// and projects' visibility, members:read for the roles that decide
+		// what an agent's person may see.
+		Scopes:  []string{"items:read", "items:propose", "items:write", "projects:read", "members:read"},
 		Events:  []string{"item.created"},
 		Webhook: &Webhook{URL: abs(base, WebhookPath)},
 		UI: &UI{
 			ItemSidePanel: &Slot{Mode: "declarative", Endpoint: abs(base, PanelPath)},
 			SettingsPage:  &Slot{Mode: "declarative", Endpoint: abs(base, SettingsPath)},
 		},
+		MCPToolPrefix: ToolPrefix,
+		MCPTools: []Tool{{
+			Name:           "triage_item",
+			DescriptionKey: "tools.triage_item.description",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required":             []string{"item_id"},
+				"properties": map[string]any{
+					"item_id": map[string]any{"type": "string", "format": "uuid", "description": "The item to triage."},
+					"propose": map[string]any{"type": "boolean", "default": false,
+						"description": "Also propose the likely duplicate link and the suggested labels for a person to review."},
+				},
+			},
+			Endpoint: abs(base, TriageItemToolPath),
+		}},
 	}
 }
 

@@ -241,7 +241,7 @@ func (t *Triager) Triage(ctx context.Context, itemID uuid.UUID) (*Outcome, error
 		return nil, err
 	}
 
-	if d := sug.Duplicate; d != nil && !linked(detail.Links, item.Id, d.Item.Id) && !proposedLink(previous, item.Id, d.Item.Id) {
+	if d := sug.Duplicate; d != nil && !Linked(detail.Links, item.Id, d.Item.Id) && len(LinkProposals(previous, item.Id, d.Item.Id)) == 0 {
 		err := t.API.Propose(ctx, mutations.Proposal{
 			Name: mutations.NameLinkItems,
 			Args: gen.LinkItemsArgs{FromItemId: item.Id, ToItemId: d.Item.Id, Kind: gen.LinkItemsArgsKindDuplicates},
@@ -258,7 +258,7 @@ func (t *Triager) Triage(ctx context.Context, itemID uuid.UUID) (*Outcome, error
 		out.Proposed++
 	}
 	for _, l := range sug.Labels {
-		if proposedLabel(previous, item.Id, l.Label.Id) {
+		if len(LabelProposals(previous, item.Id, l.Label.Id)) > 0 {
 			continue
 		}
 		err := t.API.Propose(ctx, mutations.Proposal{
@@ -278,9 +278,9 @@ func (t *Triager) Triage(ctx context.Context, itemID uuid.UUID) (*Outcome, error
 	return out, nil
 }
 
-// linked reports whether a and b are already linked as duplicates, in
-// either direction.
-func linked(links []gen.ItemLink, a, b uuid.UUID) bool {
+// Linked reports whether a and b are linked as duplicates, in either
+// direction.
+func Linked(links []gen.ItemLink, a, b uuid.UUID) bool {
 	for _, l := range links {
 		if l.Kind == gen.ItemLinkKindDuplicates &&
 			(l.FromItemId == a && l.ToItemId == b || l.FromItemId == b && l.ToItemId == a) {
@@ -290,32 +290,45 @@ func linked(links []gen.ItemLink, a, b uuid.UUID) bool {
 	return false
 }
 
-func proposedLink(ps []gen.Proposal, a, b uuid.UUID) bool {
+// LinkProposals returns the proposals, in their order, that link a and b
+// as duplicates in either direction.
+func LinkProposals(ps []gen.Proposal, a, b uuid.UUID) []gen.Proposal {
+	var out []gen.Proposal
 	for _, p := range ps {
 		if p.Mutation.Name != gen.ProposedMutationNameLinkItems || arg(p, "kind") != string(gen.LinkItemsArgsKindDuplicates) {
 			continue
 		}
-		from, to := arg(p, "from_item_id"), arg(p, "to_item_id")
-		if from == a.String() && to == b.String() || from == b.String() && to == a.String() {
-			return true
+		from, to := argID(p, "from_item_id"), argID(p, "to_item_id")
+		if from == a && to == b || from == b && to == a {
+			out = append(out, p)
 		}
 	}
-	return false
+	return out
 }
 
-func proposedLabel(ps []gen.Proposal, item, label uuid.UUID) bool {
+// LabelProposals returns the proposals, in their order, that add the
+// label to the item.
+func LabelProposals(ps []gen.Proposal, item, label uuid.UUID) []gen.Proposal {
+	var out []gen.Proposal
 	for _, p := range ps {
-		if p.Mutation.Name == gen.ProposedMutationNameAddLabel &&
-			arg(p, "item_id") == item.String() && arg(p, "label_id") == label.String() {
-			return true
+		if p.Mutation.Name == gen.ProposedMutationNameAddLabel && argID(p, "item_id") == item && argID(p, "label_id") == label {
+			out = append(out, p)
 		}
 	}
-	return false
+	return out
 }
 
 func arg(p gen.Proposal, key string) string {
 	s, _ := p.Mutation.Args[key].(string)
-	return strings.ToLower(s)
+	return s
+}
+
+func argID(p gen.Proposal, key string) uuid.UUID {
+	id, err := uuid.Parse(arg(p, key))
+	if err != nil {
+		return uuid.Nil
+	}
+	return id
 }
 
 // IsUnavailable reports whether err means similarity search can't run now.
