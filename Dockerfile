@@ -8,13 +8,16 @@
 # keeps its position in /var/lib/meadowboard-triage: mount a volume there to
 # keep it across container restarts.
 
-FROM golang:1.27 AS build
+# The build stage runs on the builder's own platform and cross-compiles, so
+# multi-platform images build without emulation.
+FROM --platform=$BUILDPLATFORM golang:1.27 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG VERSION=0.1.0
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/meadowboard-triage ./cmd/meadowboard-triage
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/meadowboard-triage ./cmd/meadowboard-triage
 RUN mkdir -p /out/state
 
 FROM gcr.io/distroless/static-debian13:nonroot
