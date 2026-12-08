@@ -98,7 +98,13 @@ The contract tests validate the manifest, UI trees and tool results against the 
 
 The end-to-end tests in `e2e/` build the server at the commit pinned in `e2e/SERVER_VERSION`, start it with PostgreSQL and a test mail server, sign in as the workspace owner, and install the app from its manifest. They then check what the app does through the public API: proposals for new items delivered by webhook, the side panel and settings page, the `triage_item` tool, and that confidential items never show up.
 
-Messages live in `locales/` as ICU MessageFormat. Add new keys to `en.json` only; translations come from Weblate.
+Messages live in `locales/` as ICU MessageFormat. Add new keys to `en.json` only; translations come from Weblate (see below).
+
+## Translations
+
+[![Translation status](https://hosted.weblate.org/widget/meadowboard/app-triage/svg-badge.svg)](https://hosted.weblate.org/projects/meadowboard/app-triage/)
+
+Translations are managed on [Hosted Weblate](https://hosted.weblate.org/engage/meadowboard/). English (`locales/en.json`) is the source language. Czech and German are translated in Weblate only, and Weblate sends the changes back as pull requests. To help translate, sign up on Weblate and pick a language. Please don't edit the translated catalogues here by hand.
 
 ## License
 
