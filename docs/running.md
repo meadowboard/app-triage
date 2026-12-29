@@ -41,7 +41,7 @@ If the app and Meadowboard run on the same private network, list the app's host 
 ## Install
 
 1. Start the app with only `TRIAGE_BASE_URL`, so it serves its manifest.
-2. As a workspace owner or admin, install the app from `https://triage.example.com/manifest.json` and grant its scopes: `items:read` (read new items and find similar ones), `items:propose` (suggest changes), `items:write` (mark a duplicate when a person asks for it in the panel), `projects:read` (label names and project visibility) and `members:read` (workspace roles, to check what an agent's person may see). Without `items:write`, everything but the panel's "Mark as duplicate" button works.
+2. As a workspace owner or admin, install the app from `https://triage.example.com/manifest.json` and grant its scopes: `items:read` (read new items and find similar ones), `items:propose` (suggest changes), `items:write` (mark a duplicate when a person asks for it in the panel) and `projects:read` (label names). Without `items:write`, everything but the panel's "Mark as duplicate" button works.
 3. Restart the app with `MEADOWBOARD_URL`, `MEADOWBOARD_CLIENT_ID`, `MEADOWBOARD_CLIENT_SECRET` and `MEADOWBOARD_SIGNING_SECRET` from the installation.
 
 The app keeps no data of its own beyond the event feed's position in `TRIAGE_STATE_DIR`. It remembers delivery ids and triaged items in memory to drop retries; after a restart a retried delivery is triaged again, which proposes nothing new.

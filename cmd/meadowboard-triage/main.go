@@ -17,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/meadowboard/app-triage/internal/access"
 	"github.com/meadowboard/app-triage/internal/catchup"
 	"github.com/meadowboard/app-triage/internal/config"
 	"github.com/meadowboard/app-triage/internal/httpapi"
@@ -68,9 +67,10 @@ func run(log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		userAgent := meadowboard.WithUserAgent("meadowboard-triage/" + version + " " + meadowboard.DefaultUserAgent)
 		client, err := meadowboard.New(inst.APIURL,
 			meadowboard.WithTokenSource(oauth.TokenSource(creds.TokenSource(ctx))),
-			meadowboard.WithUserAgent("meadowboard-triage/"+version+" "+meadowboard.DefaultUserAgent),
+			userAgent,
 		)
 		if err != nil {
 			return err
@@ -84,7 +84,7 @@ func run(log *slog.Logger) error {
 		}
 		q := triage.NewQueue(t, log, 256)
 		srv.Queue, srv.Triager = q, t
-		srv.Access = &access.Checker{API: access.SDK{Client: client}, Now: time.Now}
+		srv.APIURL, srv.ClientOptions = inst.APIURL, []meadowboard.Option{userAgent}
 		go q.Run(ctx, 4)
 		feed := &catchup.Runner{Client: client, Triage: q.TriageNow, Interval: cfg.CatchUpInterval, Log: log}
 		if cfg.StateDir != "" {
