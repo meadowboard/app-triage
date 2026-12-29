@@ -17,7 +17,7 @@ import (
 
 // scopes are the scopes the admin grants: everything the manifest asks
 // for.
-var scopes = []string{"items:read", "items:propose", "items:write", "projects:read", "members:read"}
+var scopes = []string{"items:read", "items:propose", "items:write", "projects:read"}
 
 func TestTriage(t *testing.T) {
 	stack := Start(t)
@@ -151,6 +151,20 @@ func TestTriage(t *testing.T) {
 	}
 	if strings.Contains(string(result.Content), secret) {
 		t.Fatalf("triage_item shows the confidential item: %s", result.Content)
+	}
+
+	// The tool has the caller's access, not the app's: it answers in a
+	// private project the caller is in.
+	private := newUUID()
+	owner.Mutate(t, "createProject", map[string]any{"project_id": private, "key": "PRV", "name": "Private", "visibility": "private"})
+	hidden := createItem(t, owner, private, "Quarterly numbers look wrong", "")
+	waitFor(t, 60*time.Second, "the tool to answer in a private project", func() bool {
+		owner.Do(t, "POST", "/v1/app-tools/triage__triage_item", map[string]any{"arguments": map[string]any{"item_id": hidden}}, &result, http.StatusOK)
+		return !result.IsError && strings.Contains(string(result.Content), "Quarterly numbers look wrong")
+	})
+	owner.Do(t, "POST", "/v1/app-tools/triage__triage_item", map[string]any{"arguments": map[string]any{"item_id": secret}}, &result, http.StatusOK)
+	if !result.IsError || strings.Contains(string(result.Content), "security team") {
+		t.Fatalf("triage_item answers about the confidential item: %s", result.Content)
 	}
 
 	// A person approves the label proposal: the label is applied.

@@ -48,6 +48,9 @@ type Tool struct {
 	DescriptionKey string         `json:"description_key"`
 	InputSchema    map[string]any `json:"input_schema"`
 	Endpoint       string         `json:"endpoint"`
+	// ActForCaller gives the app a token with the caller's access with
+	// every call.
+	ActForCaller bool `json:"act_for_caller"`
 }
 
 // UI declares the app's UI slots.
@@ -94,10 +97,8 @@ func Build(base *url.URL, version string, locales []string) Manifest {
 		Locales: locales,
 		// items:read to read new items and find similar ones, items:propose
 		// to suggest changes, items:write to mark a duplicate when a person
-		// asks for it in the panel, projects:read for the names of labels
-		// and projects' visibility, members:read for the roles that decide
-		// what an agent's person may see.
-		Scopes:  []string{"items:read", "items:propose", "items:write", "projects:read", "members:read"},
+		// asks for it in the panel, projects:read for the names of labels.
+		Scopes:  []string{"items:read", "items:propose", "items:write", "projects:read"},
 		Events:  []string{"item.created"},
 		Webhook: &Webhook{URL: abs(base, WebhookPath)},
 		UI: &UI{
@@ -118,7 +119,8 @@ func Build(base *url.URL, version string, locales []string) Manifest {
 						"description": "Also propose the likely duplicate link and the suggested labels for a person to review."},
 				},
 			},
-			Endpoint: abs(base, TriageItemToolPath),
+			Endpoint:     abs(base, TriageItemToolPath),
+			ActForCaller: true,
 		}},
 	}
 }

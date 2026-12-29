@@ -12,6 +12,7 @@ import (
 	"github.com/meadowboard/app-triage/internal/manifest"
 	"github.com/meadowboard/app-triage/internal/triage"
 	"github.com/meadowboard/app-triage/locales"
+	"github.com/meadowboard/sdk-go/meadowboard"
 	"github.com/meadowboard/sdk-go/webhooks"
 )
 
@@ -28,8 +29,11 @@ type Server struct {
 	Queue Enqueuer
 	// Triager answers the UI and tools. It is set together with Verifier.
 	Triager *triage.Triager
-	// Access checks what the person an agent acts for may see.
-	Access AccessChecker
+	// APIURL and ClientOptions make the client a tool call acts with.
+	APIURL        string
+	ClientOptions []meadowboard.Option
+	// CallerAPI replaces the API a tool call uses, for tests.
+	CallerAPI func(*meadowboard.Client) triage.API
 
 	seen seenIDs
 }
@@ -48,7 +52,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+manifest.WebhookPath, s.handleWebhook)
 	mux.HandleFunc("POST "+manifest.PanelPath, s.handlePanel)
 	mux.HandleFunc("POST "+manifest.SettingsPath, s.handleSettings)
-	mux.HandleFunc("POST "+manifest.TriageItemToolPath, s.handleTriageItem)
+	mux.HandleFunc("POST "+manifest.TriageItemToolPath, s.handleTools)
 	return mux
 }
 
