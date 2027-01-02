@@ -51,6 +51,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /locales/{file}", s.serveCatalog)
 	mux.HandleFunc("POST "+manifest.WebhookPath, s.handleWebhook)
 	mux.HandleFunc("POST "+manifest.PanelPath, s.handlePanel)
+	mux.HandleFunc("POST "+manifest.RequestPanelPath, s.handleRequestPanel)
 	mux.HandleFunc("POST "+manifest.SettingsPath, s.handleSettings)
 	mux.HandleFunc("POST "+manifest.TriageItemToolPath, s.handleTools)
 	return mux

@@ -16,6 +16,9 @@ import (
 // does.
 var ErrNotFound = &meadowboard.Problem{Status: 404, ReasonKey: "item.not_found"}
 
+// ErrRequestNotFound is what the fake answers for an unknown request.
+var ErrRequestNotFound = &meadowboard.Problem{Status: 404, ReasonKey: "request.not_found"}
+
 // Fake implements triage.API in memory.
 type Fake struct {
 	mu sync.Mutex
@@ -31,8 +34,14 @@ type Fake struct {
 	Linked      []gen.ItemLink
 	ProjectGets int
 
-	// LinkStatus is what Link answers.
+	// LinkStatus is what Link and LinkRequest answer.
 	LinkStatus gen.MutationResultStatus
+
+	// Requests the fake holds, and what SimilarToText was asked for.
+	Requests     map[uuid.UUID]gen.RequestDetail
+	SimilarTexts []string
+	// RequestLinks are the recorded LinkRequest calls, request then item.
+	RequestLinks [][2]uuid.UUID
 }
 
 // New returns a fake holding item, whose similar items are similar.
@@ -104,6 +113,41 @@ func (f *Fake) Link(_ context.Context, from, to uuid.UUID) (gen.MutationResultSt
 		if d, ok := f.Items[from]; ok {
 			d.Links = append(d.Links, l)
 			f.Items[from] = d
+		}
+	}
+	return f.LinkStatus, nil
+}
+
+// Request implements triage.API.
+func (f *Fake) Request(_ context.Context, id uuid.UUID) (*gen.RequestDetail, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d, ok := f.Requests[id]
+	if !ok {
+		return nil, ErrRequestNotFound
+	}
+	return &d, nil
+}
+
+// SimilarToText implements triage.API with the same similar items as
+// Similar.
+func (f *Fake) SimilarToText(ctx context.Context, _ uuid.UUID, text string, minScore float32, limit int) ([]gen.SimilarItem, error) {
+	f.mu.Lock()
+	f.SimilarTexts = append(f.SimilarTexts, text)
+	f.mu.Unlock()
+	return f.Similar(ctx, gen.Item{}, minScore, limit)
+}
+
+// LinkRequest implements triage.API. An applied link is added to the
+// request.
+func (f *Fake) LinkRequest(_ context.Context, requestID, itemID uuid.UUID) (gen.MutationResultStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.RequestLinks = append(f.RequestLinks, [2]uuid.UUID{requestID, itemID})
+	if f.LinkStatus == gen.MutationResultStatusApplied {
+		if d, ok := f.Requests[requestID]; ok {
+			d.Request.ItemIds = append(d.Request.ItemIds, itemID)
+			f.Requests[requestID] = d
 		}
 	}
 	return f.LinkStatus, nil
