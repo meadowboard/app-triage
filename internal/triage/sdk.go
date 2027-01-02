@@ -145,3 +145,50 @@ func (s *SDK) Link(ctx context.Context, from, to uuid.UUID) (gen.MutationResultS
 	}
 	return res.Status, nil
 }
+
+// Request implements API.
+func (s *SDK) Request(ctx context.Context, id uuid.UUID) (*gen.RequestDetail, error) {
+	res, err := s.Client.GetRequestWithResponse(ctx, id)
+	if err == nil {
+		err = meadowboard.CheckResponse(res.HTTPResponse, res.Body)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if res.JSON200 == nil {
+		return nil, fmt.Errorf("get request: unexpected response %s", res.Status())
+	}
+	return res.JSON200, nil
+}
+
+// SimilarToText implements API.
+func (s *SDK) SimilarToText(ctx context.Context, project uuid.UUID, text string, minScore float32, limit int) ([]gen.SimilarItem, error) {
+	res, err := s.Client.FindSimilarItemsWithResponse(ctx, gen.FindSimilarItemsJSONRequestBody{
+		Text:     &text,
+		Project:  &project,
+		MinScore: &minScore,
+		Limit:    &limit,
+	})
+	if err == nil {
+		err = meadowboard.CheckResponse(res.HTTPResponse, res.Body)
+	}
+	if IsUnavailable(err) {
+		return nil, fmt.Errorf("%w: %w", ErrSimilarityUnavailable, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if res.JSON200 == nil {
+		return nil, fmt.Errorf("find similar items: unexpected response %s", res.Status())
+	}
+	return res.JSON200.Results, nil
+}
+
+// LinkRequest implements API.
+func (s *SDK) LinkRequest(ctx context.Context, requestID, itemID uuid.UUID) (gen.MutationResultStatus, error) {
+	res, err := s.Submit.LinkRequestItem(ctx, gen.LinkRequestItemArgs{RequestId: requestID, ItemId: itemID})
+	if err != nil {
+		return "", err
+	}
+	return res.Status, nil
+}

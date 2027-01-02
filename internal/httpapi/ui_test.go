@@ -211,3 +211,113 @@ func TestSettings_Renders(t *testing.T) {
 		t.Errorf("settings: %s", text)
 	}
 }
+
+var supportRequest = uuid.MustParse("0193c9e2-0000-7000-8000-0000000000c1")
+
+// requestServer is uiServer with a support request in the project.
+func requestServer(t *testing.T) (*Server, *triagetest.Fake, gen.Item, gen.Item) {
+	t.Helper()
+	s, api, dup, near := uiServer(t, testItem(20, "Crash when saving"))
+	api.Requests = map[uuid.UUID]gen.RequestDetail{supportRequest: {
+		Request: gen.Request{Id: supportRequest, ProjectId: project, Subject: "Saving crashes the app", ItemIds: []uuid.UUID{}},
+		Messages: []gen.RequestMessage{
+			{Direction: gen.RequestMessageDirectionIn, BodyMd: "Every time I press save."},
+			{Direction: gen.RequestMessageDirectionOut, BodyMd: "Which version?"},
+		},
+	}}
+	return s, api, dup, near
+}
+
+func requestBody(requestID *uuid.UUID, action string) string {
+	call := map[string]any{
+		"action": nil,
+		"context": map[string]any{
+			"slot": "request_side_panel", "action_id": nil, "item_id": nil, "request_id": requestID,
+			"project_id": project, "actor_id": person, "locale": "en",
+		},
+	}
+	if action != "" {
+		call["action"] = action
+	}
+	b, _ := json.Marshal(call)
+	return string(b)
+}
+
+func TestRequestPanel_ListsItemsThatLookTheSame(t *testing.T) {
+	s, api, dup, near := requestServer(t)
+	_, text := render(t, s, "/ui/request-panel", requestBody(&supportRequest, ""))
+	for _, want := range []string{"#12 App crashes on save", "95% similar", "#13 Saving is slow", "link-" + dup.Id.String(), "link-" + near.Id.String()} {
+		if !strings.Contains(text, want) {
+			t.Errorf("panel lacks %q: %s", want, text)
+		}
+	}
+	// It compares the subject and what the contact wrote, not the team's replies,
+	// and never shows the contact's text.
+	if len(api.SimilarTexts) != 1 || api.SimilarTexts[0] != "Saving crashes the app\n\nEvery time I press save." {
+		t.Errorf("compared %q", api.SimilarTexts)
+	}
+	if strings.Contains(text, "Every time") || strings.Contains(text, "Saving crashes") {
+		t.Errorf("the panel shows the request's text: %s", text)
+	}
+	if len(api.RequestLinks) != 0 {
+		t.Error("rendering linked something")
+	}
+}
+
+func TestRequestPanel_LinksAnItemWhenAsked(t *testing.T) {
+	s, api, _, near := requestServer(t)
+	_, text := render(t, s, "/ui/request-panel", requestBody(&supportRequest, "link-"+near.Id.String()))
+	if len(api.RequestLinks) != 1 || api.RequestLinks[0] != [2]uuid.UUID{supportRequest, near.Id} {
+		t.Fatalf("linked %v", api.RequestLinks)
+	}
+	for _, want := range []string{"Linked #13 to this request.", "Linked to this request"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("panel lacks %q: %s", want, text)
+		}
+	}
+	if strings.Contains(text, "link-"+near.Id.String()) {
+		t.Error("the panel still offers to link the linked item")
+	}
+}
+
+// The action comes from the person's client, so it may name any item.
+func TestRequestPanel_RefusesToLinkItemsItDoesNotOffer(t *testing.T) {
+	s, api, _, _ := requestServer(t)
+	_, text := render(t, s, "/ui/request-panel", requestBody(&supportRequest, "link-0193c9e2-0000-7000-8000-0000000000ff"))
+	if !strings.Contains(text, "isn’t among the similar items") || len(api.RequestLinks) != 0 {
+		t.Errorf("links %v, panel: %s", api.RequestLinks, text)
+	}
+}
+
+func TestRequestPanel_NothingSimilarUnavailableAndUnknown(t *testing.T) {
+	s, api, _, _ := requestServer(t)
+	api.SimilarTo = nil
+	if _, text := render(t, s, "/ui/request-panel", requestBody(&supportRequest, "")); !strings.Contains(text, "No items in this project look like this request.") {
+		t.Errorf("nothing similar: %s", text)
+	}
+	api.SimilarErr = triage.ErrSimilarityUnavailable
+	if _, text := render(t, s, "/ui/request-panel", requestBody(&supportRequest, "")); !strings.Contains(text, "can’t compare items") {
+		t.Errorf("unavailable: %s", text)
+	}
+	other := uuid.MustParse("0193c9e2-0000-7000-8000-0000000000c2")
+	if _, text := render(t, s, "/ui/request-panel", requestBody(&other, "")); !strings.Contains(text, "This request can’t be found.") {
+		t.Errorf("unknown: %s", text)
+	}
+}
+
+func TestRequestPanel_RejectsBadCalls(t *testing.T) {
+	s, _, _, _ := requestServer(t)
+	h := s.Handler()
+	for name, tc := range map[string]struct {
+		req  *http.Request
+		want int
+	}{
+		"unsigned":   {unsignedPost("/ui/request-panel", requestBody(&supportRequest, "")), http.StatusUnauthorized},
+		"wrong slot": {signedRequest(t, "/ui/request-panel", uuid.NewString(), uiBody("item_side_panel", &supportRequest, "")), http.StatusBadRequest},
+		"no request": {signedRequest(t, "/ui/request-panel", uuid.NewString(), requestBody(nil, "")), http.StatusBadRequest},
+	} {
+		if rec := serve(h, tc.req); rec.Code != tc.want {
+			t.Errorf("%s: status %d, want %d", name, rec.Code, tc.want)
+		}
+	}
+}

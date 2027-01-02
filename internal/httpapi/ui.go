@@ -21,6 +21,7 @@ type uiCall struct {
 	Context struct {
 		Slot      string     `json:"slot"`
 		ItemID    *uuid.UUID `json:"item_id"`
+		RequestID *uuid.UUID `json:"request_id"`
 		ProjectID *uuid.UUID `json:"project_id"`
 		ActorID   uuid.UUID  `json:"actor_id"`
 		Locale    string     `json:"locale"`
@@ -178,4 +179,90 @@ func (s *Server) panelAction(ctx context.Context, detail *gen.ItemDetail, action
 		return &ui.Notice{Key: "panel.notice.link_proposed", Args: args}
 	}
 	return failed
+}
+
+// handleRequestPanel renders the request side panel: the items of the
+// request's project that look like what it is about, after linking the
+// one the person asked for, if any.
+//
+// The server shows the panel only to a person who can see the request,
+// which needs seeing its project, and never for a security report. The
+// panel lists only unrestricted items of that project, which anyone who
+// can see the project can open (specs/permissions.md). It never shows
+// what the contact wrote.
+func (s *Server) handleRequestPanel(w http.ResponseWriter, r *http.Request) {
+	call, ok := s.readUICall(w, r, "request_side_panel")
+	if !ok {
+		return
+	}
+	if call.Context.RequestID == nil {
+		http.Error(w, "", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), uiTimeout)
+	defer cancel()
+	locale, requestID := call.Context.Locale, *call.Context.RequestID
+	api := s.Triager.API
+
+	detail, err := api.Request(ctx, requestID)
+	if err != nil {
+		var p *meadowboard.Problem
+		if errors.As(err, &p) && p.ReasonKey == "request.not_found" {
+			writeJSON(w, http.StatusOK, ui.Message(s.Catalog, locale, "panel.title", "request_panel.not_found"))
+			return
+		}
+		s.Log.Error("request panel: get request", "request_id", requestID, "error", err)
+		http.Error(w, "", http.StatusBadGateway)
+		return
+	}
+	panel := ui.RequestPanel{Locale: locale}
+	panel.Candidates, err = s.Triager.AnalyzeRequest(ctx, detail)
+	switch {
+	case triage.IsUnavailable(err):
+		panel.Unavailable = true
+		writeJSON(w, http.StatusOK, ui.RequestSidePanel(s.Catalog, panel))
+		return
+	case err != nil:
+		s.Log.Error("request panel: analyze", "request_id", requestID, "error", err)
+		http.Error(w, "", http.StatusBadGateway)
+		return
+	}
+	if call.Action != nil {
+		if panel.Notice = s.requestPanelAction(ctx, detail, panel.Candidates, *call.Action); panel.Notice != nil {
+			if detail, err = api.Request(ctx, requestID); err != nil {
+				s.Log.Error("request panel: get request", "request_id", requestID, "error", err)
+				http.Error(w, "", http.StatusBadGateway)
+				return
+			}
+		}
+	}
+	panel.Linked = detail.Request.ItemIds
+	writeJSON(w, http.StatusOK, ui.RequestSidePanel(s.Catalog, panel))
+}
+
+// requestPanelAction links the request to the item the person asked for.
+// The action comes from the person's client, so only an item the panel
+// offers may be linked.
+func (s *Server) requestPanelAction(ctx context.Context, detail *gen.RequestDetail, candidates []triage.Candidate, action string) *ui.Notice {
+	other, ok := ui.ParseLinkAction(action)
+	if !ok {
+		return nil // an action this version doesn't know: just render
+	}
+	var target *triage.Candidate
+	for i, c := range candidates {
+		if c.Item.Id == other {
+			target = &candidates[i]
+		}
+	}
+	if target == nil {
+		return &ui.Notice{Key: "panel.notice.not_candidate", Tone: "warning"}
+	}
+	status, err := s.Triager.API.LinkRequest(ctx, detail.Request.Id, target.Item.Id)
+	switch {
+	case err != nil:
+		s.Log.Error("request panel: link", "request_id", detail.Request.Id, "error", err)
+	case status == gen.MutationResultStatusApplied:
+		return &ui.Notice{Key: "request_panel.notice.linked", Args: map[string]any{"number": target.Item.Number}, Tone: "success"}
+	}
+	return &ui.Notice{Key: "panel.notice.failed", Tone: "warning"}
 }

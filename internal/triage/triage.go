@@ -39,6 +39,13 @@ type API interface {
 	// Link marks from as a duplicate of to. The server applies it, or
 	// turns it into a proposal when its policy for the app says so.
 	Link(ctx context.Context, from, to uuid.UUID) (gen.MutationResultStatus, error)
+	// Request returns a request with its conversation.
+	Request(ctx context.Context, id uuid.UUID) (*gen.RequestDetail, error)
+	// SimilarToText returns the items of the project closest to text, as
+	// Similar does for an item.
+	SimilarToText(ctx context.Context, project uuid.UUID, text string, minScore float32, limit int) ([]gen.SimilarItem, error)
+	// LinkRequest records that item tracks the work the request needs.
+	LinkRequest(ctx context.Context, requestID, itemID uuid.UUID) (gen.MutationResultStatus, error)
 }
 
 // Settings tune the suggestions.
@@ -338,4 +345,58 @@ func IsUnavailable(err error) bool {
 	}
 	var p *meadowboard.Problem
 	return errors.As(err, &p) && p.ReasonKey == "search.embeddings_unavailable"
+}
+
+// maxRequestText bounds the text of a request that is compared with
+// items, in characters: the subject and the start of what the contact
+// wrote are what say what it is about.
+const maxRequestText = 2000
+
+// RequestText is what a request is compared with items by: its subject
+// and the contact's messages, oldest first.
+func RequestText(d *gen.RequestDetail) string {
+	parts := []string{d.Request.Subject}
+	for _, m := range d.Messages {
+		if m.Direction == gen.RequestMessageDirectionIn {
+			parts = append(parts, m.BodyMd)
+		}
+	}
+	r := []rune(strings.Join(parts, "\n\n"))
+	if len(r) > maxRequestText {
+		r = r[:maxRequestText]
+	}
+	return string(r)
+}
+
+// MaxRequestCandidates bounds the items suggested for a request.
+const MaxRequestCandidates = 5
+
+// AnalyzeRequest returns the items of the request's project that look
+// like what it is about, closest first: at or above LabelMinScore, the
+// lower threshold, because a person decides whether to link one. It
+// never returns a restricted item.
+func (t *Triager) AnalyzeRequest(ctx context.Context, d *gen.RequestDetail) ([]Candidate, error) {
+	minScore := min(t.Settings.DuplicateMinScore, t.Settings.LabelMinScore)
+	results, err := t.API.SimilarToText(ctx, d.Request.ProjectId, RequestText(d), minScore, MaxRequestCandidates)
+	if err != nil {
+		return nil, err
+	}
+	now := t.Now()
+	var out []Candidate
+	for _, r := range results {
+		if r.Item.ProjectId != d.Request.ProjectId || r.Score < minScore || Restricted(r.Item, now) {
+			continue
+		}
+		out = append(out, Candidate{Item: r.Item, Score: r.Score})
+	}
+	slices.SortStableFunc(out, func(a, b Candidate) int {
+		switch {
+		case a.Score > b.Score:
+			return -1
+		case a.Score < b.Score:
+			return 1
+		}
+		return 0
+	})
+	return out[:min(len(out), MaxRequestCandidates)], nil
 }

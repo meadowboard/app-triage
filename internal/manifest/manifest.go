@@ -13,8 +13,9 @@ const WebhookPath = "/hooks/meadowboard"
 
 // Paths of the declarative UI endpoints, relative to the base URL.
 const (
-	PanelPath    = "/ui/panel"
-	SettingsPath = "/ui/settings"
+	PanelPath        = "/ui/panel"
+	RequestPanelPath = "/ui/request-panel"
+	SettingsPath     = "/ui/settings"
 )
 
 // TriageItemToolPath is the endpoint of the triage_item tool.
@@ -55,8 +56,9 @@ type Tool struct {
 
 // UI declares the app's UI slots.
 type UI struct {
-	ItemSidePanel *Slot `json:"item_side_panel,omitempty"`
-	SettingsPage  *Slot `json:"settings_page,omitempty"`
+	ItemSidePanel    *Slot `json:"item_side_panel,omitempty"`
+	RequestSidePanel *Slot `json:"request_side_panel,omitempty"`
+	SettingsPage     *Slot `json:"settings_page,omitempty"`
 }
 
 // Slot is a declarative UI slot: the server posts to Endpoint and renders
@@ -97,13 +99,16 @@ func Build(base *url.URL, version string, locales []string) Manifest {
 		Locales: locales,
 		// items:read to read new items and find similar ones, items:propose
 		// to suggest changes, items:write to mark a duplicate when a person
-		// asks for it in the panel, projects:read for the names of labels.
-		Scopes:  []string{"items:read", "items:propose", "items:write", "projects:read"},
+		// asks for it in the panel, projects:read for the names of labels,
+		// requests:read to compare requests in the inbox with items, and
+		// requests:write to link one when a person asks for it there.
+		Scopes:  []string{"items:read", "items:propose", "items:write", "projects:read", "requests:read", "requests:write"},
 		Events:  []string{"item.created"},
 		Webhook: &Webhook{URL: abs(base, WebhookPath)},
 		UI: &UI{
-			ItemSidePanel: &Slot{Mode: "declarative", Endpoint: abs(base, PanelPath)},
-			SettingsPage:  &Slot{Mode: "declarative", Endpoint: abs(base, SettingsPath)},
+			ItemSidePanel:    &Slot{Mode: "declarative", Endpoint: abs(base, PanelPath)},
+			RequestSidePanel: &Slot{Mode: "declarative", Endpoint: abs(base, RequestPanelPath)},
+			SettingsPage:     &Slot{Mode: "declarative", Endpoint: abs(base, SettingsPath)},
 		},
 		MCPToolPrefix: ToolPrefix,
 		MCPTools: []Tool{{
